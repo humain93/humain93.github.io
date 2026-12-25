@@ -243,6 +243,10 @@ export const SindyRlInteractiveReport: React.FC<SindyRlInteractiveReportProps> =
   const toY = (v: number) => m.t + ih * (1 - v / 800);
   const bestIdx = REAL_RETURNS_40_UPDATES.indexOf(Math.max(...REAL_RETURNS_40_UPDATES));
 
+  if (!showSimulator && !showCharts && !showDiagnosticsOrTables) {
+    return null;
+  }
+
   return (
     <div className="space-y-8">
       {/* Header & 4 KPIs */}

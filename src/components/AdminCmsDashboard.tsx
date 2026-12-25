@@ -181,6 +181,12 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
   );
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [confirmResetModal, setConfirmResetModal] = useState(false);
+  const [showQuickTokenModal, setShowQuickTokenModal] = useState(false);
+  const [tokenPermissionError, setTokenPermissionError] = useState<string | null>(null);
+
+  // Track user edits for automatic local persistence so unticked checkboxes are never lost
+  const hasUserEditedRef = useRef(false);
+  const lastLoadedTsRef = useRef<number>(Number(data.lastUpdatedTs || 0));
 
   // GitHub Auto-Publisher state
   const [ghConfig, setGhConfig] = useState<GitHubSyncConfig>(() => loadGitHubSyncConfig());
@@ -198,9 +204,44 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
 
   const fileImportRef = useRef<HTMLInputElement>(null);
 
+  // Sync initial data from PortfolioContext without clobbering active user edits
   useEffect(() => {
-    setDraft(JSON.parse(JSON.stringify(data)));
+    const incomingTs = Number(data.lastUpdatedTs || 0);
+    if (!hasUserEditedRef.current || incomingTs > lastLoadedTsRef.current) {
+      if (!hasUserEditedRef.current) {
+        setDraft(JSON.parse(JSON.stringify(data)));
+      }
+      lastLoadedTsRef.current = incomingTs;
+    }
   }, [data]);
+
+  // Mark draft as edited & update state
+  const updateDraft = (updater: (prev: PortfolioDatabase) => PortfolioDatabase) => {
+    hasUserEditedRef.current = true;
+    setDraft((prev) => updater(prev));
+  };
+
+  // Automatic debounced background save whenever the user toggles any checkbox or edits content
+  useEffect(() => {
+    if (!hasUserEditedRef.current || !isAdminAuthenticated) return;
+    const timer = setTimeout(() => {
+      const cleanedCategories = (
+        Array.isArray(draft.projectCategories) ? draft.projectCategories : []
+      )
+        .map((c) => c.trim())
+        .filter(Boolean);
+      const cleanedDraft: PortfolioDatabase = {
+        ...draft,
+        projectCategories:
+          cleanedCategories.length > 0
+            ? Array.from(new Set(cleanedCategories))
+            : draft.projectCategories,
+      };
+      lastLoadedTsRef.current = Date.now() + 5000;
+      savePortfolioData(cleanedDraft);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [draft, isAdminAuthenticated, savePortfolioData]);
 
   useEffect(() => {
     if (initialEditProjectId) {
@@ -248,20 +289,34 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
   };
 
   const updateSectionControls = (patch: Partial<WebsiteSectionControls>) => {
-    setDraft((prev) => ({
-      ...prev,
-      sectionControls: {
+    updateDraft((prev) => {
+      const nextSec: WebsiteSectionControls = {
         ...DEFAULT_SECTION_CONTROLS,
         ...(prev.sectionControls || {}),
         ...patch,
-      },
-    }));
+      };
+      const nextSim: SimulationsSectionConfig = {
+        ...DEFAULT_SIMULATIONS_CONFIG,
+        ...(prev.simulationsConfig || {}),
+        modules:
+          prev.simulationsConfig?.modules && prev.simulationsConfig.modules.length > 0
+            ? prev.simulationsConfig.modules
+            : DEFAULT_SIMULATIONS_CONFIG.modules,
+        ...(typeof patch.showSimulationsSection === 'boolean'
+          ? { enabled: patch.showSimulationsSection }
+          : {}),
+      };
+      return {
+        ...prev,
+        sectionControls: nextSec,
+        simulationsConfig: nextSim,
+      };
+    });
   };
 
   const updateSimulationsConfig = (patch: Partial<SimulationsSectionConfig>) => {
-    setDraft((prev) => ({
-      ...prev,
-      simulationsConfig: {
+    updateDraft((prev) => {
+      const nextSim: SimulationsSectionConfig = {
         ...DEFAULT_SIMULATIONS_CONFIG,
         ...(prev.simulationsConfig || {}),
         modules:
@@ -269,17 +324,29 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
             ? prev.simulationsConfig.modules
             : DEFAULT_SIMULATIONS_CONFIG.modules,
         ...patch,
-      },
-    }));
+      };
+      const nextSec: WebsiteSectionControls = {
+        ...DEFAULT_SECTION_CONTROLS,
+        ...(prev.sectionControls || {}),
+        ...(typeof patch.enabled === 'boolean'
+          ? { showSimulationsSection: patch.enabled }
+          : {}),
+      };
+      return {
+        ...prev,
+        simulationsConfig: nextSim,
+        sectionControls: nextSec,
+      };
+    });
   };
 
   const updateSimModule = (
-    moduleId: string,
+    _moduleId: string,
     index: number,
     patch: Partial<SimulationModuleItemConfig>
   ) => {
     const nextModules = draftSimCfg.modules.map((m, idx) =>
-      idx === index || m.id === moduleId ? { ...m, ...patch } : m
+      idx === index ? { ...m, ...patch } : m
     );
     updateSimulationsConfig({ modules: nextModules });
   };
@@ -322,10 +389,9 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
     }
   };
 
-  const handleSaveAll = async (forceGitHubPublish = false) => {
-    // Clean empty category strings before saving
+  const buildCleanedDraft = (): PortfolioDatabase => {
     const cleanedCategories = draftCategories.map((c) => c.trim()).filter(Boolean);
-    const cleanedDraft: PortfolioDatabase = {
+    return {
       ...draft,
       projectCategories:
         cleanedCategories.length > 0 ? Array.from(new Set(cleanedCategories)) : draftCategories,
@@ -334,24 +400,62 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
         lastUpdated: new Date().toISOString().slice(0, 10),
       },
     };
+  };
+
+  const handlePreviewWithAutoSave = async (slug: string) => {
+    const cleanedDraft = buildCleanedDraft();
+    lastLoadedTsRef.current = Date.now() + 5000;
+    await savePortfolioData(cleanedDraft);
+    onPreviewProject(slug);
+  };
+
+  const handleExitWithAutoSave = async () => {
+    if (hasUserEditedRef.current && isAdminAuthenticated) {
+      const cleanedDraft = buildCleanedDraft();
+      lastLoadedTsRef.current = Date.now() + 5000;
+      await savePortfolioData(cleanedDraft);
+    }
+    onExitCms();
+  };
+
+  const handleSaveAll = async (
+    forceGitHubPublish = false,
+    overrideConfig?: GitHubSyncConfig
+  ) => {
+    const activeGhConfig = overrideConfig || ghConfig;
+    const cleanedDraft = buildCleanedDraft();
     setDraft(cleanedDraft);
+    lastLoadedTsRef.current = Date.now() + 5000;
 
     const ok = await savePortfolioData(cleanedDraft);
 
+    const hasGitHubCreds = Boolean(
+      activeGhConfig.owner.trim() &&
+        activeGhConfig.repo.trim() &&
+        activeGhConfig.token.trim()
+    );
+
+    if (forceGitHubPublish && !hasGitHubCreds) {
+      setShowQuickTokenModal(true);
+      showToast('Changes saved locally! Paste your GitHub Token once to publish to GitHub Pages.');
+      return;
+    }
+
     const shouldPushToGitHub =
-      (forceGitHubPublish || ghConfig.autoPublishOnSave) &&
-      Boolean(ghConfig.owner.trim() && ghConfig.repo.trim() && ghConfig.token.trim());
+      (forceGitHubPublish || activeGhConfig.autoPublishOnSave) && hasGitHubCreds;
 
     if (shouldPushToGitHub) {
       setIsPublishingGh(true);
       setGhStatusBanner({
         type: 'info',
-        text: `Committing changes to ${ghConfig.owner}/${ghConfig.repo} (${ghConfig.branch || 'main'})...`,
+        text: `Committing changes to ${activeGhConfig.owner}/${activeGhConfig.repo} (${activeGhConfig.branch || 'main'})...`,
       });
-      const ghRes = await publishPortfolioToGitHub(ghConfig, cleanedDraft);
+      const ghRes = await publishPortfolioToGitHub(activeGhConfig, cleanedDraft);
       setIsPublishingGh(false);
 
       if (ghRes.ok) {
+        setTokenPermissionError(null);
+        setShowQuickTokenModal(false);
         setGhStatusBanner({
           type: 'success',
           text: ghRes.message,
@@ -359,18 +463,29 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
           pagesUrl: ghRes.pagesUrl,
           actionsUrl: ghRes.actionsUrl,
         });
-        showToast('Saved locally & committed directly to GitHub Pages!');
+        showToast('Saved locally & published directly to GitHub Pages!');
         setTimeout(() => {
-          fetchLatestWorkflowRun(ghConfig).then((run) => {
+          fetchLatestWorkflowRun(activeGhConfig).then((run) => {
             if (run) setLatestWorkflow(run);
           });
         }, 2500);
       } else {
+        const isPermErr =
+          Boolean(ghRes.needsTokenPermissionFix) ||
+          /resource not accessible by personal access token|bad credentials|401|403|read-only/i.test(
+            ghRes.message
+          );
         setGhStatusBanner({
           type: 'error',
-          text: ghRes.message,
+          text: isPermErr
+            ? `${ghRes.message} — Your saved token is Read-Only and lacks "repo" / "Contents: Read and write" permission.`
+            : ghRes.message,
         });
-        showToast('Saved locally, but GitHub commit failed. Check GitHub Sync tab.');
+        if (isPermErr) {
+          setTokenPermissionError(ghRes.message);
+          setShowQuickTokenModal(true);
+        }
+        showToast(`GitHub publish error: ${ghRes.message}`);
       }
       return;
     }
@@ -559,14 +674,14 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
       },
     };
 
-    setDraft((prev) => ({
+    updateDraft((prev) => ({
       ...prev,
       projectCategories: draftCategories,
       projects: [newProj, ...prev.projects],
     }));
     setSelectedProjectId(newId);
     setProjectSubTab('overview');
-    showToast('Created new project draft. Edit fields below and click "Save All Changes".');
+    showToast('Created new project draft and auto-saved.');
   };
 
   const handleDuplicateProject = (proj: ResearchProject) => {
@@ -577,7 +692,7 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
       slug: `${proj.slug}-copy-${Date.now().toString().slice(-4)}`,
       title: `${proj.title} (Copy)`,
     };
-    setDraft((prev) => ({
+    updateDraft((prev) => ({
       ...prev,
       projects: [copyProj, ...prev.projects],
     }));
@@ -593,18 +708,18 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
     const nextProjects = [...draft.projects];
     const [moved] = nextProjects.splice(idx, 1);
     nextProjects.splice(targetIdx, 0, moved);
-    setDraft((prev) => ({ ...prev, projects: nextProjects }));
+    updateDraft((prev) => ({ ...prev, projects: nextProjects }));
   };
 
   const handleDeleteProject = (projectId: string) => {
-    setDraft((prev) => ({
+    updateDraft((prev) => ({
       ...prev,
       projects: prev.projects.filter((p) => p.id !== projectId),
     }));
     if (selectedProjectId === projectId) {
       setSelectedProjectId(null);
     }
-    showToast('Project removed from draft. Click "Save All Changes" to commit.');
+    showToast('Project removed and saved.');
   };
 
   const updateProjectField = <K extends keyof ResearchProject>(
@@ -612,7 +727,7 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
     field: K,
     value: ResearchProject[K]
   ) => {
-    setDraft((prev) => ({
+    updateDraft((prev) => ({
       ...prev,
       projects: prev.projects.map((p) =>
         p.id === projectId ? { ...p, [field]: value } : p
@@ -628,7 +743,7 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
       showToast('Category already exists.');
       return;
     }
-    setDraft((prev) => ({
+    updateDraft((prev) => ({
       ...prev,
       projectCategories: [...draftCategories, trimmed],
     }));
@@ -640,7 +755,7 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
     const oldName = draftCategories[index];
     const nextCategories = [...draftCategories];
     nextCategories[index] = newName;
-    setDraft((prev) => ({
+    updateDraft((prev) => ({
       ...prev,
       projectCategories: nextCategories,
       projects: prev.projects.map((p) =>
@@ -655,7 +770,7 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
     const nextCategories = [...draftCategories];
     const [moved] = nextCategories.splice(index, 1);
     nextCategories.splice(targetIdx, 0, moved);
-    setDraft((prev) => ({
+    updateDraft((prev) => ({
       ...prev,
       projectCategories: nextCategories,
     }));
@@ -669,7 +784,7 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
     const catToRemove = draftCategories[index];
     const remaining = draftCategories.filter((_, idx) => idx !== index);
     const fallbackCat = remaining[0] || 'General Research';
-    setDraft((prev) => ({
+    updateDraft((prev) => ({
       ...prev,
       projectCategories: remaining,
       projects: prev.projects.map((p) =>
@@ -764,28 +879,33 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
       {/* Top CMS Action Header */}
       <div className="bg-white border border-slate-200 rounded-xl p-5 mb-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <span className="px-2 py-0.5 text-[11px] font-mono font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 rounded">
-              ADMIN CMS UNLOCKED
+              ADMIN CMS UNLOCKED · AUTO-SAVE ON
             </span>
             {isGitHubConfigured ? (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-mono font-semibold bg-blue-50 text-blue-800 border border-blue-200 rounded">
+              <button
+                type="button"
+                onClick={() => setShowQuickTokenModal(true)}
+                title="Click to update or replace your GitHub Personal Access Token"
+                className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-mono font-semibold bg-blue-50 text-blue-800 border border-blue-200 rounded hover:bg-blue-100 cursor-pointer"
+              >
                 <GitBranch className="w-3 h-3" />
-                GitHub Sync: {ghConfig.owner}/{ghConfig.repo}
-              </span>
+                GitHub Token Connected ({ghConfig.owner}/{ghConfig.repo}) · Edit Token
+              </button>
             ) : (
               <button
                 type="button"
-                onClick={() => setActiveTab('github-deploy')}
+                onClick={() => setShowQuickTokenModal(true)}
                 className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-mono font-medium bg-amber-50 text-amber-800 border border-amber-200 rounded hover:bg-amber-100 cursor-pointer"
               >
                 <CloudUpload className="w-3 h-3" />
-                Connect GitHub Auto-Deploy →
+                Click to Connect GitHub Token (1-Step) →
               </button>
             )}
             {lastSavedAt && (
-              <span className="text-xs font-mono text-slate-500">
-                Last saved at {lastSavedAt}
+              <span className="text-xs font-mono text-emerald-700 font-medium">
+                ✓ Auto-saved at {lastSavedAt}
               </span>
             )}
           </div>
@@ -793,9 +913,17 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
             Portfolio Content, Projects &amp; Simulations Manager
           </h1>
           <p className="text-xs text-slate-500">
-            Public visitors cannot see any Admin CMS buttons. Access this dashboard anytime via{' '}
-            <code className="bg-slate-100 px-1 py-0.5 rounded text-slate-700">/#admin</code> or{' '}
-            <code className="bg-slate-100 px-1 py-0.5 rounded text-slate-700">Ctrl+Shift+A</code>.
+            All checkbox toggles and edits auto-save immediately. Click{' '}
+            <strong>&ldquo;Publish to GitHub Pages&rdquo;</strong> to push your changes live to{' '}
+            <a
+              href="https://humain93.github.io/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-blue-700 underline"
+            >
+              https://humain93.github.io/
+            </a>
+            .
           </p>
         </div>
 
@@ -804,29 +932,32 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
             type="button"
             onClick={() => handleSaveAll(false)}
             disabled={isSaving || isPublishingGh}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition-colors cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 bg-slate-100 border border-slate-300 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer disabled:opacity-50"
           >
             <Save className="w-3.5 h-3.5" />
-            {isSaving
-              ? 'Saving...'
-              : isPublishingGh
-              ? 'Publishing to GitHub...'
-              : isGitHubConfigured && ghConfig.autoPublishOnSave
-              ? 'Save & Sync to GitHub'
-              : 'Save All Changes'}
+            {isSaving ? 'Saving...' : 'Save Local Changes'}
           </button>
 
-          {isGitHubConfigured && !ghConfig.autoPublishOnSave && (
-            <button
-              type="button"
-              onClick={() => handleSaveAll(true)}
-              disabled={isSaving || isPublishingGh}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              <CloudUpload className="w-3.5 h-3.5" />
-              Push to GitHub Now
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => handleSaveAll(true)}
+            disabled={isPublishingGh}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition-colors cursor-pointer disabled:opacity-50 shadow-xs"
+          >
+            <CloudUpload className="w-3.5 h-3.5" />
+            {isPublishingGh
+              ? 'Publishing to GitHub Pages...'
+              : 'Publish to GitHub Pages'}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExitWithAutoSave}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer"
+          >
+            <Eye className="w-3.5 h-3.5" />
+            View Live Website
+          </button>
 
           <button
             type="button"
@@ -906,6 +1037,15 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
             <span className="font-medium">{ghStatusBanner.text}</span>
           </div>
           <div className="flex flex-wrap items-center gap-3 shrink-0">
+            {ghStatusBanner.type === 'error' && (
+              <button
+                type="button"
+                onClick={() => setShowQuickTokenModal(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-lg cursor-pointer"
+              >
+                Replace Read-Only Token (1-Click Fix) →
+              </button>
+            )}
             {ghStatusBanner.commitUrl && (
               <a
                 href={ghStatusBanner.commitUrl}
@@ -1207,47 +1347,73 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
                           {proj.executiveSummary}
                         </p>
 
-                        {/* Sub-module status pills */}
-                        <div className="pt-1 flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-500">
-                          <span
-                            className={
-                              vis.showKeyFindings !== false ? 'text-emerald-700' : 'text-slate-400 line-through'
-                            }
-                          >
-                            Metrics ({proj.simulationMetrics.keyFindings.length})
-                          </span>
-                          <span>·</span>
-                          <span
-                            className={
-                              vis.showEquations !== false ? 'text-emerald-700' : 'text-slate-400 line-through'
-                            }
-                          >
-                            Equations ({proj.equations.length})
-                          </span>
-                          <span>·</span>
-                          <span
-                            className={
-                              vis.showSystemDiagram !== false ? 'text-emerald-700' : 'text-slate-400 line-through'
-                            }
-                          >
-                            Block Diagram ({proj.systemArchitecture.nodes.length})
-                          </span>
-                          <span>·</span>
-                          <span
-                            className={
-                              vis.showPerformanceGraph !== false ? 'text-emerald-700' : 'text-slate-400 line-through'
-                            }
-                          >
-                            Graph ({proj.simulationMetrics.dataPoints.length} pts)
-                          </span>
-                          <span>·</span>
-                          <span
-                            className={
-                              vis.showInteractiveModule !== false ? 'text-blue-700 font-semibold' : 'text-slate-400 line-through'
-                            }
-                          >
-                            Interactive Sim/Report: {vis.interactiveModuleType || 'auto'}
-                          </span>
+                        {/* Directly Interactive Sub-Module Visibility Checkboxes */}
+                        <div className="pt-2 flex flex-wrap items-center gap-2 text-[11px] font-mono">
+                          {(
+                            [
+                              {
+                                key: 'showKeyFindings',
+                                label: `Key Metrics (${proj.simulationMetrics.keyFindings.length})`,
+                              },
+                              {
+                                key: 'showNarrativeBreakdown',
+                                label: '3-Col Narrative',
+                              },
+                              {
+                                key: 'showEquations',
+                                label: `Equations (${proj.equations.length})`,
+                              },
+                              {
+                                key: 'showSystemDiagram',
+                                label: `Block Diagram (${proj.systemArchitecture.nodes.length})`,
+                              },
+                              {
+                                key: 'showPerformanceGraph',
+                                label: `Perf. Graph (${proj.simulationMetrics.dataPoints.length})`,
+                              },
+                              {
+                                key: 'showInteractiveModule',
+                                label: 'Interactive Sim/Report',
+                              },
+                              {
+                                key: 'showReportSimulator',
+                                label: 'Simulator',
+                              },
+                              {
+                                key: 'showReportCharts',
+                                label: 'Report Charts',
+                              },
+                              {
+                                key: 'showReportDiagnosticsOrTables',
+                                label: 'Tables/Diagnostics',
+                              },
+                            ] as const
+                          ).map((toggle) => {
+                            const checked = vis[toggle.key] !== false;
+                            return (
+                              <label
+                                key={toggle.key}
+                                className={`inline-flex items-center gap-1.5 px-2 py-1 rounded border cursor-pointer select-none transition-colors ${
+                                  checked
+                                    ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+                                    : 'bg-slate-100 border-slate-200 text-slate-400 line-through'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={(e) =>
+                                    updateProjectField(proj.id, 'moduleVisibility', {
+                                      ...vis,
+                                      [toggle.key]: e.target.checked,
+                                    })
+                                  }
+                                  className="w-3 h-3 rounded border-slate-300 text-blue-600"
+                                />
+                                <span>{toggle.label}</span>
+                              </label>
+                            );
+                          })}
                         </div>
                       </div>
 
@@ -1286,7 +1452,7 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
 
                         <button
                           type="button"
-                          onClick={() => onPreviewProject(proj.slug)}
+                          onClick={() => handlePreviewWithAutoSave(proj.slug)}
                           className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer"
                         >
                           <Eye className="w-3.5 h-3.5" />
@@ -1336,10 +1502,10 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
                   </h2>
                 </div>
 
-                <div className="flex items-center gap-2.5">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
-                    onClick={() => onPreviewProject(activeProject.slug)}
+                    onClick={() => handlePreviewWithAutoSave(activeProject.slug)}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 cursor-pointer"
                   >
                     <Eye className="w-3.5 h-3.5" />
@@ -1348,11 +1514,68 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
                   <button
                     type="button"
                     onClick={() => handleSaveAll(false)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 bg-slate-100 border border-slate-300 rounded-lg hover:bg-slate-200 cursor-pointer"
                   >
                     <Save className="w-3.5 h-3.5" />
-                    Save Project Changes
+                    Save Locally
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSaveAll(true)}
+                    disabled={isPublishingGh}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 cursor-pointer disabled:opacity-50"
+                  >
+                    <CloudUpload className="w-3.5 h-3.5" />
+                    {isPublishingGh ? 'Publishing...' : 'Publish to GitHub Pages'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Quick Sub-Module Visibility Checklist Bar (Always visible across all 6 sub-tabs) */}
+              <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+                <div className="text-[11px] font-mono uppercase tracking-wider text-slate-500 font-semibold">
+                  Quick Section &amp; Interactive Module Visibility Checkboxes (Auto-Saves Immediately):
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  {(
+                    [
+                      { key: 'showKeyFindings', label: '1. Key Metrics & Findings' },
+                      { key: 'showNarrativeBreakdown', label: '2. 3-Col Narrative' },
+                      { key: 'showEquations', label: '3. Governing Equations' },
+                      { key: 'showSystemDiagram', label: '4. System Block Diagram' },
+                      { key: 'showPerformanceGraph', label: '5. Performance Graph' },
+                      { key: 'showInteractiveModule', label: '6. Interactive Sim / Report' },
+                      { key: 'showReportSimulator', label: '↳ Simulator Canvas' },
+                      { key: 'showReportCharts', label: '↳ Report Charts' },
+                      { key: 'showReportDiagnosticsOrTables', label: '↳ Diagnostics / Tables' },
+                    ] as const
+                  ).map((item) => {
+                    const currentVis = activeProject.moduleVisibility || {};
+                    const checked = currentVis[item.key] !== false;
+                    return (
+                      <label
+                        key={item.key}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border cursor-pointer select-none transition-colors ${
+                          checked
+                            ? 'bg-white border-blue-300 text-slate-900 font-medium shadow-2xs'
+                            : 'bg-slate-100 border-slate-200 text-slate-400 line-through'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) =>
+                            updateProjectField(activeProject.id, 'moduleVisibility', {
+                              ...currentVis,
+                              [item.key]: e.target.checked,
+                            })
+                          }
+                          className="rounded border-slate-300 text-blue-600"
+                        />
+                        <span>{item.label}</span>
+                      </label>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -1851,6 +2074,9 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
                           </option>
                           <option value="predictive-maintenance-report">
                             Hybrid RF-ANN Predictive Maintenance Report &amp; Live Sensor Inference
+                          </option>
+                          <option value="nesco-gis-case-study">
+                            NESCO-GIS Production Platform Case Study (Real Screens &amp; 4-Page PDF)
                           </option>
                           <option value="sindy-rl-cartpole">
                             Standalone SINDy-RL CartPole Dynamical Simulator
@@ -2860,7 +3086,6 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
                   }
                   onChange={(e) => {
                     updateSimulationsConfig({ enabled: e.target.checked });
-                    updateSectionControls({ showSimulationsSection: e.target.checked });
                   }}
                   className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                 />
@@ -3069,13 +3294,24 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
 
           {/* 2B. Project-Page Interactive Reports & Simulators Matrix */}
           <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-            <div>
-              <h2 className="text-base font-bold text-slate-900">
-                Project-Page Interactive Reports &amp; Simulators Matrix
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Quickly assign or toggle the interactive report / simulator embedded inside each project&apos;s dedicated monograph page.
-              </p>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Project-Page Interactive Reports &amp; Simulators Matrix
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Quickly assign or toggle the interactive report / simulator embedded inside each project&apos;s dedicated monograph page. All changes auto-save immediately.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleSaveAll(true)}
+                disabled={isPublishingGh}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 cursor-pointer shrink-0 disabled:opacity-50"
+              >
+                <CloudUpload className="w-3.5 h-3.5" />
+                {isPublishingGh ? 'Publishing...' : 'Publish Changes to GitHub Pages'}
+              </button>
             </div>
 
             <div className="overflow-x-auto border border-slate-200 rounded-xl">
@@ -3083,6 +3319,7 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
                     <th className="py-3 px-4 font-semibold">Project Title</th>
+                    <th className="py-3 px-4 font-semibold">Enabled</th>
                     <th className="py-3 px-4 font-semibold">
                       Project Page Interactive Module
                     </th>
@@ -3099,6 +3336,19 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
                       <tr key={proj.id} className="hover:bg-slate-50/80">
                         <td className="py-3 px-4 font-semibold text-slate-900 max-w-xs truncate">
                           {proj.title}
+                        </td>
+                        <td className="py-3 px-4">
+                          <input
+                            type="checkbox"
+                            checked={vis.showInteractiveModule !== false}
+                            onChange={(e) =>
+                              updateProjectField(proj.id, 'moduleVisibility', {
+                                ...vis,
+                                showInteractiveModule: e.target.checked,
+                              })
+                            }
+                            className="rounded border-slate-300 text-blue-600"
+                          />
                         </td>
                         <td className="py-3 px-4">
                           <select
@@ -3122,6 +3372,9 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
                             </option>
                             <option value="predictive-maintenance-report">
                               Predictive Maintenance Report &amp; Sensor Sim
+                            </option>
+                            <option value="nesco-gis-case-study">
+                              NESCO-GIS Production Case Study &amp; Screens
                             </option>
                             <option value="sindy-rl-cartpole">
                               Standalone CartPole Simulator
@@ -3174,7 +3427,14 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
                             className="rounded border-slate-300 text-blue-600"
                           />
                         </td>
-                        <td className="py-3 px-4 text-right">
+                        <td className="py-3 px-4 text-right space-x-2">
+                          <button
+                            type="button"
+                            onClick={() => handlePreviewWithAutoSave(proj.slug)}
+                            className="text-slate-600 hover:text-slate-900 font-medium cursor-pointer"
+                          >
+                            Preview
+                          </button>
                           <button
                             type="button"
                             onClick={() => {
@@ -4690,18 +4950,28 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
               </div>
 
               <div className="md:col-span-3">
-                <div className="flex items-center justify-between mb-1">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
                   <label className="block text-xs font-medium text-slate-700">
-                    GitHub Personal Access Token (PAT with &ldquo;Contents: Read and write&rdquo; permission)
+                    GitHub Personal Access Token (PAT with &ldquo;repo&rdquo; or &ldquo;Contents: Read and write&rdquo; permission)
                   </label>
-                  <a
-                    href="https://github.com/settings/tokens?type=beta"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-xs font-semibold text-blue-700 hover:underline inline-flex items-center gap-1"
-                  >
-                    Generate Fine-Grained Token on GitHub <ExternalLink className="w-3 h-3" />
-                  </a>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <a
+                      href="https://github.com/settings/tokens/new?scopes=repo,workflow&description=Humain93+Portfolio+CMS"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-xs font-semibold text-blue-700 hover:underline inline-flex items-center gap-1"
+                    >
+                      1-Click Generate Token (Pre-Checked Permissions) <ExternalLink className="w-3 h-3" />
+                    </a>
+                    <a
+                      href="https://github.com/settings/tokens?type=beta"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-xs font-medium text-slate-600 hover:underline inline-flex items-center gap-1"
+                    >
+                      Fine-Grained Token <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
                 </div>
                 <input
                   type="password"
@@ -4711,7 +4981,7 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
                     setGhConfig(next);
                     saveGitHubSyncConfig(next);
                   }}
-                  placeholder="github_pat_... or ghp_..."
+                  placeholder="Paste ghp_... or github_pat_... here"
                   className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
                 />
                 <p className="text-[11px] text-slate-500 mt-1 flex items-center gap-1.5">
@@ -4739,7 +5009,7 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
                     className="rounded border-slate-300 text-blue-600"
                   />
                   <span className="font-medium">
-                    Automatically commit &amp; publish to GitHub every time I click &ldquo;Save All Changes&rdquo;
+                    Automatically commit &amp; publish to GitHub every time I click &ldquo;Save Local Changes&rdquo;
                   </span>
                 </label>
 
@@ -4779,7 +5049,7 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
                 <button
                   type="button"
                   onClick={() => handleSaveAll(true)}
-                  disabled={isPublishingGh || !isGitHubConfigured}
+                  disabled={isPublishingGh}
                   className="inline-flex items-center gap-1.5 px-5 py-2.5 text-xs font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition-colors cursor-pointer disabled:opacity-50"
                 >
                   <CloudUpload className="w-3.5 h-3.5" />
@@ -4895,6 +5165,185 @@ export const AdminCmsDashboard: React.FC<AdminCmsDashboardProps> = ({
             <pre className="p-4 bg-slate-900 text-slate-100 rounded-xl text-[11px] font-mono overflow-x-auto max-h-60">
               {GITHUB_ACTIONS_WORKFLOW_YAML}
             </pre>
+          </div>
+        </div>
+      )}
+
+      {/* 1-Step Connect & Publish to GitHub Pages Modal */}
+      {showQuickTokenModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-6 overflow-y-auto">
+          <div className="max-w-xl w-full bg-white border border-slate-200 rounded-xl p-6 space-y-4 shadow-xl my-8">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-blue-700 mb-1">
+                  <CloudUpload className="w-4 h-4" />
+                  1-STEP GITHUB PAGES WRITE-TOKEN SETUP
+                </div>
+                <h3 className="text-base font-bold text-slate-900">
+                  {tokenPermissionError
+                    ? 'Fix "Resource not accessible by personal access token" (Read-Only Token)'
+                    : 'Connect GitHub Write Token Once to Publish Directly to https://humain93.github.io/'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowQuickTokenModal(false)}
+                className="text-slate-400 hover:text-slate-700 text-sm font-bold px-2 py-1 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            {tokenPermissionError && (
+              <div className="p-3.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-900 space-y-1.5 leading-relaxed">
+                <div className="font-bold flex items-center gap-1.5 text-red-800">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  Why GitHub returned &ldquo;Resource not accessible by personal access token&rdquo;:
+                </div>
+                <p>
+                  Your currently saved token was created as a <strong>Read-Only Fine-Grained Token</strong> (<code className="font-mono bg-white px-1 py-0.5 rounded border border-red-200">github_pat_...</code>), where GitHub defaults to <em>&ldquo;Public Repositories (read-only)&rdquo;</em> without <strong>Contents: Read and write</strong> permission.
+                </p>
+                <p className="font-semibold text-red-950">
+                  Follow Step 1 &amp; Step 2 below to replace it with a Write-Enabled Classic Token (<code className="font-mono">ghp_...</code>) in 10 seconds:
+                </p>
+              </div>
+            )}
+
+            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-900 leading-relaxed">
+              <strong>✓ All your unticked checkboxes &amp; project/simulation edits are already saved locally!</strong>
+              <br />
+              As soon as you paste a write-enabled token below and click <strong>&ldquo;Connect &amp; Publish to GitHub Pages Now&rdquo;</strong>, your saved changes will immediately commit to <code className="font-mono font-semibold">{ghConfig.owner || 'humain93'}/{ghConfig.repo || 'humain93.github.io'}</code>.
+            </div>
+
+            <div className="space-y-3">
+              <div className="p-4 bg-blue-50/70 border border-blue-200 rounded-lg space-y-2.5">
+                <div className="text-xs font-bold text-slate-900">
+                  Step 1: Click below to generate a Classic Token with Write Permission pre-checked (10 seconds)
+                </div>
+                <ol className="text-[11px] text-slate-700 space-y-1 list-decimal list-inside">
+                  <li>
+                    Click the blue button below — it opens GitHub&apos;s <strong>Classic Token generator</strong> with <code className="bg-white px-1 py-0.5 rounded border font-mono">repo</code> (full write access) and <code className="bg-white px-1 py-0.5 rounded border font-mono">workflow</code> already checked for you.
+                  </li>
+                  <li>
+                    Scroll directly to the bottom of the GitHub page and click the green <strong>&ldquo;Generate token&rdquo;</strong> button.
+                  </li>
+                  <li>
+                    Copy the generated <code className="bg-white px-1 py-0.5 rounded border font-mono font-semibold">ghp_...</code> token.
+                  </li>
+                </ol>
+                <div className="pt-1">
+                  <a
+                    href="https://github.com/settings/tokens/new?scopes=repo,workflow&description=Humain93+Portfolio+CMS+Write+Access"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition-colors shadow-xs"
+                  >
+                    1-Click Open GitHub Classic Token Generator (Write Access Pre-Checked)
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                </div>
+                <p className="text-[10px] text-slate-500 pt-1">
+                  <em>Note: If you prefer a Fine-Grained token (<code className="font-mono">github_pat_...</code>), you must select <strong>Repository access → All repositories</strong> (or <code className="font-mono">humain93/humain93.github.io</code>) AND set <strong>Repository permissions → Contents → Read and write</strong>.</em>
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                    GitHub Owner
+                  </label>
+                  <input
+                    type="text"
+                    value={ghConfig.owner}
+                    onChange={(e) => {
+                      const next = { ...ghConfig, owner: e.target.value };
+                      setGhConfig(next);
+                      saveGitHubSyncConfig(next);
+                    }}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                    Repository Name
+                  </label>
+                  <input
+                    type="text"
+                    value={ghConfig.repo}
+                    onChange={(e) => {
+                      const next = { ...ghConfig, repo: e.target.value };
+                      setGhConfig(next);
+                      saveGitHubSyncConfig(next);
+                    }}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-bold text-slate-900">
+                    Step 2: Paste Your New Write-Enabled Token (<code className="font-mono text-blue-700">ghp_...</code>)
+                  </label>
+                  {ghConfig.token && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cleared = { ...ghConfig, token: '' };
+                        setGhConfig(cleared);
+                        saveGitHubSyncConfig(cleared);
+                      }}
+                      className="text-[11px] font-semibold text-red-600 hover:underline cursor-pointer"
+                    >
+                      Clear Old Token
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="password"
+                  value={ghConfig.token}
+                  onChange={(e) => {
+                    const next = { ...ghConfig, token: e.target.value };
+                    setGhConfig(next);
+                    saveGitHubSyncConfig(next);
+                  }}
+                  placeholder="Paste your new ghp_... token here"
+                  className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
+                  autoFocus
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setShowQuickTokenModal(false)}
+                className="px-4 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!ghConfig.token.trim() || isPublishingGh}
+                onClick={() => {
+                  const nextCfg: GitHubSyncConfig = {
+                    ...ghConfig,
+                    owner: ghConfig.owner.trim() || 'humain93',
+                    repo: ghConfig.repo.trim() || 'humain93.github.io',
+                    branch: ghConfig.branch.trim() || 'main',
+                  };
+                  setGhConfig(nextCfg);
+                  saveGitHubSyncConfig(nextCfg);
+                  handleSaveAll(true, nextCfg);
+                }}
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 text-xs font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 cursor-pointer disabled:opacity-50"
+              >
+                <CloudUpload className="w-3.5 h-3.5" />
+                {isPublishingGh
+                  ? 'Publishing to GitHub Pages...'
+                  : 'Connect & Publish to GitHub Pages Now'}
+              </button>
+            </div>
           </div>
         </div>
       )}

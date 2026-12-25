@@ -50,6 +50,7 @@ export type ProjectInteractiveModuleType =
   | 'sindy-rl-report'
   | 'si-engine-report'
   | 'predictive-maintenance-report'
+  | 'nesco-gis-case-study'
   | 'sindy-rl-cartpole'
   | 'si-engine-heat-transfer'
   | 'grid-digital-twin'
@@ -228,6 +229,7 @@ export interface WebsiteSectionControls {
 }
 
 export interface PortfolioDatabase {
+  lastUpdatedTs?: number;
   profile: ResearcherProfile;
   projectCategories?: string[];
   simulationsConfig?: SimulationsSectionConfig;
@@ -240,3 +242,4 @@ export interface PortfolioDatabase {
   skillGroups: SkillGroup[];
   cv: CVDocumentData;
 }
+

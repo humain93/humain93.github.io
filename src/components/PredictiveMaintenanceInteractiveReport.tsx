@@ -99,6 +99,10 @@ export const PredictiveMaintenanceInteractiveReport: React.FC<
   const decisionState: 'Normal' | 'Warning' | 'Maintenance Required' =
     pFailure < 0.3 ? 'Normal' : pFailure < 0.6 ? 'Warning' : 'Maintenance Required';
 
+  if (!showSimulator && !showCharts && !showDiagnosticsOrTables) {
+    return null;
+  }
+
   return (
     <div className="space-y-10">
       {/* Top Banner & Original Paper PDF Link */}

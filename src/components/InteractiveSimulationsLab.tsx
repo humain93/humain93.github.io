@@ -57,7 +57,11 @@ export const InteractiveSimulationsLab: React.FC<InteractiveSimulationsLabProps>
 
   const [activeSim, setActiveSim] = useState<Exclude<SimulationMode, 'none'>>(() => {
     if (initialMode && initialMode !== 'none') {
-      return initialMode;
+      const isAllowed =
+        singleModeOnly || enabledModules.some((m) => m.id === initialMode);
+      if (isAllowed) {
+        return initialMode;
+      }
     }
     return enabledModules[0]?.id || 'sindy-rl-cartpole';
   });
@@ -69,13 +73,15 @@ export const InteractiveSimulationsLab: React.FC<InteractiveSimulationsLabProps>
         singleModeOnly || enabledModules.some((m) => m.id === initialMode);
       if (isAllowed) {
         setActiveSim(initialMode);
-        return;
       }
     }
-    if (enabledModules.length > 0 && !enabledModules.some((m) => m.id === activeSim)) {
+  }, [initialMode, singleModeOnly]);
+
+  useEffect(() => {
+    if (!singleModeOnly && enabledModules.length > 0 && !enabledModules.some((m) => m.id === activeSim)) {
       setActiveSim(enabledModules[0].id);
     }
-  }, [initialMode, enabledModules, activeSim, singleModeOnly]);
+  }, [enabledModules, activeSim, singleModeOnly]);
 
   // --- Simulation 1: SINDy-RL CartPole Swing-Up (Zolman et al., 2025 Reimplementation) ---
   const [policyType, setPolicyType] = useState<'sindy-ppo' | 'model-free-low-data'>('sindy-ppo');

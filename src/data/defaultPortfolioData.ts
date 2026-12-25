@@ -1002,5 +1002,5 @@ export const DEFAULT_PORTFOLIO_DATA: PortfolioDatabase = {
       }
     ]
   },
-  "lastUpdatedTs": 1798182305602
+  "lastUpdatedTs": 1798191033867
 };

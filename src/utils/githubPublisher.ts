@@ -16,6 +16,7 @@ export interface GitHubPublishResult {
   pagesUrl?: string;
   actionsUrl?: string;
   message: string;
+  needsTokenPermissionFix?: boolean;
 }
 
 export interface GitHubWorkflowStatus {
@@ -257,7 +258,13 @@ async function upsertRepoFile(
   filePath: string,
   base64Content: string,
   commitMessage: string
-): Promise<{ ok: boolean; commitSha?: string; commitUrl?: string; error?: string }> {
+): Promise<{
+  ok: boolean;
+  commitSha?: string;
+  commitUrl?: string;
+  error?: string;
+  needsTokenPermissionFix?: boolean;
+}> {
   const owner = config.owner.trim();
   const repo = config.repo.trim();
   const branch = config.branch.trim() || 'main';
@@ -307,7 +314,17 @@ async function upsertRepoFile(
     } catch {
       // ignore
     }
-    return { ok: false, error: `Failed to commit ${filePath}: ${errDetail}` };
+    const isPermissionError =
+      putRes.status === 401 ||
+      putRes.status === 403 ||
+      /resource not accessible by personal access token|bad credentials|read-only|write access/i.test(
+        errDetail
+      );
+    return {
+      ok: false,
+      error: `Failed to commit ${filePath}: ${errDetail}`,
+      needsTokenPermissionFix: isPermissionError,
+    };
   }
 
   return { ok: false, error: `Failed to commit ${filePath} after retry.` };
@@ -324,24 +341,71 @@ export async function publishPortfolioToGitHub(
   rawData: PortfolioDatabase,
   customCommitMessage?: string
 ): Promise<GitHubPublishResult> {
-  const owner = config.owner.trim();
-  const repo = config.repo.trim();
+  const owner = config.owner.trim() || 'humain93';
+  const repo = config.repo.trim() || 'humain93.github.io';
   const branch = config.branch.trim() || 'main';
   const token = config.token.trim();
-
-  if (!owner || !repo || !token) {
-    return {
-      ok: false,
-      message: 'GitHub repository or Personal Access Token is not configured yet.',
-    };
-  }
 
   const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
   const commitMessage =
     customCommitMessage?.trim() || `CMS Publish: Update research portfolio content (${timestamp})`;
 
-  // Clone data so we can extract any base64 CV PDF into a real repo file before committing JSON/TS
-  const data: PortfolioDatabase = JSON.parse(JSON.stringify(rawData));
+  // Clone data and ensure authoritative timestamp is stamped
+  const data: PortfolioDatabase = {
+    ...JSON.parse(JSON.stringify(rawData)),
+    lastUpdatedTs: Date.now(),
+  };
+
+  // 1. Try server-side proxy (/api/github/publish) first if running in local/AI Studio environment
+  try {
+    const serverRes = await fetch('/api/github/publish', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        config: { ...config, owner, repo, branch, token },
+        data,
+        commitMessage,
+      }),
+    });
+    const contentType = serverRes.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+      const serverJson = await serverRes.json();
+      if (serverRes.ok && serverJson?.ok) {
+        try {
+          localStorage.setItem(LAST_GH_COMMIT_TS_KEY, String(Date.now()));
+        } catch {
+          // ignore
+        }
+        return serverJson as GitHubPublishResult;
+      }
+      if (serverJson?.needsTokenPermissionFix) {
+        return {
+          ok: false,
+          needsTokenPermissionFix: true,
+          message:
+            serverJson.message ||
+            'Your GitHub token is Read-Only ("Resource not accessible by personal access token"). Please generate a Classic Token with "repo" write permission.',
+        };
+      }
+      if (!token && serverJson?.message) {
+        return {
+          ok: false,
+          needsTokenPermissionFix: true,
+          message: serverJson.message,
+        };
+      }
+    }
+  } catch {
+    // Express backend not active (running on static GitHub Pages) -> proceed with direct browser GitHub REST API
+  }
+
+  if (!owner || !repo || !token) {
+    return {
+      ok: false,
+      needsTokenPermissionFix: true,
+      message: 'GitHub Personal Access Token is required to publish directly to GitHub Pages.',
+    };
+  }
 
   try {
     if (
@@ -367,36 +431,31 @@ export async function publishPortfolioToGitHub(
       }
     }
 
-    // Format TypeScript module content
-    const tsModuleContent = `import { PortfolioDatabase } from '../types/portfolio';\n\nexport const DEFAULT_PORTFOLIO_DATA: PortfolioDatabase = ${JSON.stringify(
-      data,
-      null,
-      2
-    )};\n`;
-
-    // 1. Commit src/data/defaultPortfolioData.ts (drives the Vite static build in GitHub Actions)
-    const tsResult = await upsertRepoFile(
-      config,
-      'src/data/defaultPortfolioData.ts',
-      encodeUtf8ToBase64(tsModuleContent),
-      commitMessage
-    );
-
-    if (!tsResult.ok) {
-      return {
-        ok: false,
-        message:
-          tsResult.error || 'Failed to commit src/data/defaultPortfolioData.ts to GitHub.',
-      };
-    }
-
-    // 2. Commit public/data/portfolio.json so runtime static fetches have the exact JSON snapshot
+    // 1. Commit public/data/portfolio.json FIRST so runtime fetches on humain93.github.io immediately get the new JSON
     const jsonContent = JSON.stringify(data, null, 2);
     const jsonResult = await upsertRepoFile(
       config,
       'public/data/portfolio.json',
       encodeUtf8ToBase64(jsonContent),
-      `${commitMessage} [JSON snapshot]`
+      commitMessage
+    );
+
+    if (!jsonResult.ok) {
+      return {
+        ok: false,
+        needsTokenPermissionFix: jsonResult.needsTokenPermissionFix,
+        message:
+          jsonResult.error || 'Failed to commit public/data/portfolio.json to GitHub.',
+      };
+    }
+
+    // 2. Commit src/data/defaultPortfolioData.ts so the Vite static build in GitHub Actions embeds the exact same data
+    const tsModuleContent = `import { PortfolioDatabase } from '../types/portfolio';\n\nexport const DEFAULT_PORTFOLIO_DATA: PortfolioDatabase = ${jsonContent};\n`;
+    const tsResult = await upsertRepoFile(
+      config,
+      'src/data/defaultPortfolioData.ts',
+      encodeUtf8ToBase64(tsModuleContent),
+      `${commitMessage} [TS bundle]`
     );
 
     try {
@@ -407,18 +466,18 @@ export async function publishPortfolioToGitHub(
 
     const pagesUrl = computeGitHubPagesUrl(owner, repo);
     const actionsUrl = `https://github.com/${owner}/${repo}/actions`;
-    const activeSha = jsonResult.commitSha || tsResult.commitSha;
+    const activeSha = tsResult.commitSha || jsonResult.commitSha;
 
     return {
       ok: true,
       commitSha: activeSha,
       commitUrl:
-        jsonResult.commitUrl ||
         tsResult.commitUrl ||
+        jsonResult.commitUrl ||
         `https://github.com/${owner}/${repo}/commits/${branch}`,
       pagesUrl,
       actionsUrl,
-      message: `Committed to ${owner}/${repo}@${branch} (${activeSha?.slice(0, 7) || 'HEAD'}). GitHub Actions is now building & deploying to GitHub Pages!`,
+      message: `Committed to ${owner}/${repo}@${branch} (${activeSha?.slice(0, 7) || 'HEAD'}). Your live site (${pagesUrl}) reflects this change immediately and GitHub Actions is rebuilding the static bundle!`,
     };
   } catch (err) {
     return {

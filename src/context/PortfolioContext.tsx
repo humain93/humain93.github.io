@@ -44,32 +44,50 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [adminPasscode, setAdminPasscode] = useState<string>(() => {
-    return sessionStorage.getItem(SESSION_AUTH_KEY) || '';
+    try {
+      return (
+        sessionStorage.getItem(SESSION_AUTH_KEY) ||
+        localStorage.getItem(SESSION_AUTH_KEY) ||
+        ''
+      );
+    } catch {
+      return '';
+    }
   });
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState<boolean>(() => {
-    return Boolean(sessionStorage.getItem(SESSION_AUTH_KEY));
+    try {
+      return Boolean(
+        sessionStorage.getItem(SESSION_AUTH_KEY) || localStorage.getItem(SESSION_AUTH_KEY)
+      );
+    } catch {
+      return false;
+    }
   });
 
   useEffect(() => {
     let mounted = true;
 
-    async function fetchLatestFromGitHubIfConfigured(): Promise<PortfolioDatabase | null> {
+    async function fetchLatestFromGitHubPublicOrConfigured(): Promise<PortfolioDatabase | null> {
       try {
-        const rawCfg = localStorage.getItem('phd_portfolio_github_sync_config_v1');
-        if (!rawCfg) return null;
-        const cfg = JSON.parse(rawCfg);
-        const owner = (cfg.owner || '').trim();
-        const repo = (cfg.repo || '').trim();
-        const branch = (cfg.branch || 'main').trim();
-        const token = (
-          cfg.token ||
-          sessionStorage.getItem('phd_portfolio_github_pat_session_v1') ||
-          ''
-        ).trim();
-        const lastCommitTs = Number(localStorage.getItem(LAST_GH_COMMIT_TS_KEY) || '0');
+        let owner = 'humain93';
+        let repo = 'humain93.github.io';
+        let branch = 'main';
+        let token = '';
 
-        // Only pull from GitHub API if the admin has actively configured a PAT or committed via CMS
-        if (!owner || !repo || (!token && lastCommitTs === 0)) return null;
+        const rawCfg = localStorage.getItem('phd_portfolio_github_sync_config_v1');
+        if (rawCfg) {
+          const cfg = JSON.parse(rawCfg);
+          if (cfg.owner?.trim()) owner = cfg.owner.trim();
+          if (cfg.repo?.trim()) repo = cfg.repo.trim();
+          if (cfg.branch?.trim()) branch = cfg.branch.trim();
+          token = (
+            cfg.token ||
+            sessionStorage.getItem('phd_portfolio_github_pat_session_v1') ||
+            ''
+          ).trim();
+        } else {
+          token = (sessionStorage.getItem('phd_portfolio_github_pat_session_v1') || '').trim();
+        }
 
         const headers: HeadersInit = {
           Accept: 'application/vnd.github.raw+json',
@@ -95,32 +113,6 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
 
     async function initializePortfolioData() {
-      // 1. First check if the local Express backend (/api/portfolio) is active (AI Studio dev/server environment).
-      // In the local development environment, /api/portfolio (backed by public/data/portfolio.json and src/data/defaultPortfolioData.ts)
-      // is the authoritative source of truth and must NEVER be overwritten by older commits on GitHub.
-      try {
-        const res = await fetch('/api/portfolio', { cache: 'no-store' });
-        if (res.ok) {
-          const contentType = res.headers.get('content-type') || '';
-          if (contentType.includes('application/json')) {
-            const serverData: PortfolioDatabase = await res.json();
-            if (mounted && serverData && serverData.profile && Array.isArray(serverData.projects)) {
-              setData(serverData);
-              try {
-                localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(serverData));
-              } catch {
-                // ignore quota error
-              }
-              setIsLoading(false);
-              return;
-            }
-          }
-        }
-      } catch {
-        // Running on static host (e.g., GitHub Pages) without Express backend
-      }
-
-      // 2. When running on static hosting (GitHub Pages), check if the admin recently committed via the in-CMS GitHub publisher
       const localCachedRaw = localStorage.getItem(LOCAL_STORAGE_KEY);
       const localSavedTs = Number(localStorage.getItem(LOCAL_STORAGE_TS_KEY) || '0');
       let localCachedData: PortfolioDatabase | null = null;
@@ -134,42 +126,45 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       } catch {
         localCachedData = null;
       }
+      const localTs = Math.max(localSavedTs, Number(localCachedData?.lastUpdatedTs || 0));
 
-      // If the user saved edits in this browser within the last 2 minutes (while GitHub Actions is still building),
-      // keep their immediate local edits intact
-      if (localCachedData && localSavedTs > 0 && Date.now() - localSavedTs < 120000) {
-        if (mounted) {
-          setData(localCachedData);
-          setIsLoading(false);
-        }
-        return;
-      }
-
-      const ghLiveData = await fetchLatestFromGitHubIfConfigured();
-      if (ghLiveData && mounted) {
-        setData(ghLiveData);
-        try {
-          localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(ghLiveData));
-        } catch {
-          // ignore
-        }
-        setIsLoading(false);
-        return;
-      }
-
-      // 3. Otherwise fetch the deployed static ./data/portfolio.json on GitHub Pages
+      // 1. Check if the local Express backend (/api/portfolio) is active (AI Studio dev/server environment).
       try {
-        const staticRes = await fetch(`./data/portfolio.json?t=${Date.now()}`, {
-          cache: 'no-store',
-        });
-        if (staticRes.ok) {
-          const contentType = staticRes.headers.get('content-type') || '';
+        const res = await fetch('/api/portfolio', { cache: 'no-store' });
+        if (res.ok) {
+          const contentType = res.headers.get('content-type') || '';
           if (contentType.includes('application/json')) {
-            const staticData: PortfolioDatabase = await staticRes.json();
-            if (mounted && staticData && staticData.profile && Array.isArray(staticData.projects)) {
-              setData(staticData);
+            const serverData: PortfolioDatabase = await res.json();
+            if (mounted && serverData && serverData.profile && Array.isArray(serverData.projects)) {
+              const serverTs = Number(serverData.lastUpdatedTs || 0);
+
+              // If the user's browser has newer CMS edits than the server file (e.g. after an AI Studio VFS turn reset),
+              // preserve the user's newer local edits and immediately push them back to the Express server!
+              if (localCachedData && localTs > serverTs) {
+                const syncedLocal: PortfolioDatabase = {
+                  ...localCachedData,
+                  lastUpdatedTs: localTs,
+                };
+                setData(syncedLocal);
+                setIsLoading(false);
+                fetch('/api/portfolio', {
+                  method: 'PUT',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'x-admin-passcode':
+                      sessionStorage.getItem(SESSION_AUTH_KEY) || 'phd2027',
+                  },
+                  body: JSON.stringify(syncedLocal),
+                }).catch(() => {});
+                return;
+              }
+
+              setData(serverData);
               try {
-                localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(staticData));
+                localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(serverData));
+                if (serverTs > 0) {
+                  localStorage.setItem(LOCAL_STORAGE_TS_KEY, String(serverTs));
+                }
               } catch {
                 // ignore quota error
               }
@@ -179,9 +174,67 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           }
         }
       } catch {
-        // Fallback to localStorage or compiled DEFAULT_PORTFOLIO_DATA
-      } finally {
-        if (mounted) setIsLoading(false);
+        // Running on static host (e.g., GitHub Pages) without Express backend
+      }
+
+      // 2. Running on static hosting (GitHub Pages): fetch both static ./data/portfolio.json and live GitHub repo raw JSON,
+      // and pick whichever source (including localCachedData) has the newest lastUpdatedTs!
+      let staticData: PortfolioDatabase | null = null;
+      try {
+        const staticRes = await fetch(`./data/portfolio.json?t=${Date.now()}`, {
+          cache: 'no-store',
+        });
+        if (staticRes.ok) {
+          const contentType = staticRes.headers.get('content-type') || '';
+          if (contentType.includes('application/json')) {
+            const parsed = await staticRes.json();
+            if (parsed && parsed.profile && Array.isArray(parsed.projects)) {
+              staticData = parsed;
+            }
+          }
+        }
+      } catch {
+        staticData = null;
+      }
+
+      const ghLiveData = await fetchLatestFromGitHubPublicOrConfigured();
+
+      const candidates: { source: PortfolioDatabase; ts: number }[] = [];
+      if (localCachedData) {
+        candidates.push({
+          source: localCachedData,
+          ts: localTs,
+        });
+      }
+      if (ghLiveData) {
+        candidates.push({
+          source: ghLiveData,
+          ts: Number(ghLiveData.lastUpdatedTs || localStorage.getItem(LAST_GH_COMMIT_TS_KEY) || 1),
+        });
+      }
+      if (staticData) {
+        candidates.push({
+          source: staticData,
+          ts: Number(staticData.lastUpdatedTs || 0),
+        });
+      }
+
+      if (candidates.length > 0 && mounted) {
+        candidates.sort((a, b) => b.ts - a.ts);
+        const winner = candidates[0].source;
+        setData(winner);
+        try {
+          localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(winner));
+          if (candidates[0].ts > 0) {
+            localStorage.setItem(LOCAL_STORAGE_TS_KEY, String(candidates[0].ts));
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      if (mounted) {
+        setIsLoading(false);
       }
     }
 
@@ -201,7 +254,12 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (res.ok) {
         setAdminPasscode(passcode);
         setIsAdminAuthenticated(true);
-        sessionStorage.setItem(SESSION_AUTH_KEY, passcode);
+        try {
+          sessionStorage.setItem(SESSION_AUTH_KEY, passcode);
+          localStorage.setItem(SESSION_AUTH_KEY, passcode);
+        } catch {
+          // ignore
+        }
         return true;
       }
       return false;
@@ -210,7 +268,12 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (passcode === 'phd2027') {
         setAdminPasscode(passcode);
         setIsAdminAuthenticated(true);
-        sessionStorage.setItem(SESSION_AUTH_KEY, passcode);
+        try {
+          sessionStorage.setItem(SESSION_AUTH_KEY, passcode);
+          localStorage.setItem(SESSION_AUTH_KEY, passcode);
+        } catch {
+          // ignore
+        }
         return true;
       }
       return false;
@@ -220,16 +283,26 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const logoutAdmin = useCallback(() => {
     setAdminPasscode('');
     setIsAdminAuthenticated(false);
-    sessionStorage.removeItem(SESSION_AUTH_KEY);
+    try {
+      sessionStorage.removeItem(SESSION_AUTH_KEY);
+      localStorage.removeItem(SESSION_AUTH_KEY);
+    } catch {
+      // ignore
+    }
   }, []);
 
   const savePortfolioData = useCallback(
     async (nextData: PortfolioDatabase): Promise<boolean> => {
       setIsSaving(true);
-      setData(nextData);
+      const nowTs = Date.now();
+      const stampedData: PortfolioDatabase = {
+        ...nextData,
+        lastUpdatedTs: nowTs,
+      };
+      setData(stampedData);
       try {
-        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(nextData));
-        localStorage.setItem(LOCAL_STORAGE_TS_KEY, String(Date.now()));
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(stampedData));
+        localStorage.setItem(LOCAL_STORAGE_TS_KEY, String(nowTs));
       } catch {
         // ignore storage quota warning
       }
@@ -241,7 +314,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             'Content-Type': 'application/json',
             'x-admin-passcode': adminPasscode || 'phd2027',
           },
-          body: JSON.stringify(nextData),
+          body: JSON.stringify(stampedData),
         });
         if (res.ok) {
           const json = await res.json();
@@ -249,6 +322,9 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             setData(json.data);
             try {
               localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(json.data));
+              if (json.data.lastUpdatedTs) {
+                localStorage.setItem(LOCAL_STORAGE_TS_KEY, String(json.data.lastUpdatedTs));
+              }
             } catch {
               // ignore
             }

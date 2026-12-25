@@ -16,6 +16,7 @@ import { InteractiveSimulationsLab } from './InteractiveSimulationsLab';
 import { SindyRlInteractiveReport } from './SindyRlInteractiveReport';
 import { SiEngineInteractiveReport } from './SiEngineInteractiveReport';
 import { PredictiveMaintenanceInteractiveReport } from './PredictiveMaintenanceInteractiveReport';
+import { NescoGisCaseStudyReport } from './NescoGisCaseStudyReport';
 
 interface ProjectDetailViewProps {
   project: ResearchProject;
@@ -73,6 +74,12 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
       project.slug === 'hybrid-ml-predictive-maintenance-smart-manufacturing'
     ) {
       return 'predictive-maintenance-report';
+    }
+    if (
+      project.id === 'proj-digital-twin-grid' ||
+      project.slug === 'utility-scale-electrical-distribution-digital-twin'
+    ) {
+      return 'nesco-gis-case-study';
     }
     if (project.liveDemoSimulationId && project.liveDemoSimulationId !== 'none') {
       return project.liveDemoSimulationId;
@@ -582,7 +589,8 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
       )}
 
       {/* Configurable Interactive Report / Simulation Module */}
-      {resolvedInteractiveType === 'sindy-rl-report' && (
+      {resolvedInteractiveType === 'sindy-rl-report' &&
+        (showReportSimulator || showReportCharts || showReportDiagnosticsOrTables) && (
         <section className="mt-12 pt-10 border-t border-slate-200">
           <SindyRlInteractiveReport
             showSimulator={showReportSimulator}
@@ -592,7 +600,8 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
         </section>
       )}
 
-      {resolvedInteractiveType === 'si-engine-report' && (
+      {resolvedInteractiveType === 'si-engine-report' &&
+        (showReportSimulator || showReportCharts || showReportDiagnosticsOrTables) && (
         <section className="mt-12 pt-10 border-t border-slate-200">
           <SiEngineInteractiveReport
             showSimulator={showReportSimulator}
@@ -602,12 +611,21 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
         </section>
       )}
 
-      {resolvedInteractiveType === 'predictive-maintenance-report' && (
+      {resolvedInteractiveType === 'predictive-maintenance-report' &&
+        (showReportSimulator || showReportCharts || showReportDiagnosticsOrTables) && (
         <section className="mt-12 pt-10 border-t border-slate-200">
           <PredictiveMaintenanceInteractiveReport
             showSimulator={showReportSimulator}
             showCharts={showReportCharts}
             showDiagnosticsOrTables={showReportDiagnosticsOrTables}
+          />
+        </section>
+      )}
+
+      {resolvedInteractiveType === 'nesco-gis-case-study' && (
+        <section className="mt-12 pt-10 border-t border-slate-200">
+          <NescoGisCaseStudyReport
+            pdfUrl={project.paperUrl || project.documents?.[0]?.url}
           />
         </section>
       )}

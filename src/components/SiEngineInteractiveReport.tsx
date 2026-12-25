@@ -193,6 +193,10 @@ export const SiEngineInteractiveReport: React.FC<SiEngineInteractiveReportProps>
 
   const xToPx = (deg: number) => padL + ((deg - -100) / 250) * plotW;
 
+  if (!showSimulator && !showCharts && !showDiagnosticsOrTables) {
+    return null;
+  }
+
   return (
     <div className="space-y-10">
       {/* Top Banner & Original Paper PDF Link */}
