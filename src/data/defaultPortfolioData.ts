@@ -506,58 +506,58 @@ export const DEFAULT_PORTFOLIO_DATA: PortfolioDatabase = {
       "id": "proj-digital-twin-grid",
       "slug": "utility-scale-electrical-distribution-digital-twin",
       "title": "Utility-Scale Electrical Distribution Digital Twin & Spatial Field Sensing Architecture",
-      "subtitle": "Northern Electricity Supply PLC (NESCO) · ~2M Meters, ~20,000 km Lines & ~13,000 Transformers",
+      "subtitle": "NESCO-GIS Production Operations Platform · Flutter Mobile, Python/Django REST API, PostgreSQL/PostGIS & WebGIS",
       "category": "Cyber-Physical & Smart Grid Systems",
       "status": "Published",
       "isTemplatePlaceholder": false,
       "period": "2022 – Present",
-      "role": "Executive Engineer & Lead Full-Stack Systems Architect",
-      "laboratoryOrInstitution": "Northern Electricity Supply PLC, Rajshahi, Bangladesh",
-      "heroImage": "/src/assets/images/smart_grid_digital_twin_gis_1794056017469.jpg",
+      "role": "Executive Engineer · GIS Based Management System, NESCO",
+      "laboratoryOrInstitution": "Northern Electricity Supply PLC (NESCO), Rajshahi, Bangladesh",
+      "heroImage": "/assets/aistudio/nesco_webgis_portal.png",
       "galleryImages": [
         {
-          "url": "/src/assets/images/smart_grid_digital_twin_gis_1794056017469.jpg",
-          "caption": "Figure 1: Utility-scale distribution network digital twin displaying spatial GIS feeder topology, transformer loading, and nodal voltage profiles."
+          "url": "/assets/aistudio/nesco_webgis_portal.png",
+          "caption": "Figure 1: Sanitized production NESCO-GIS WebGIS interface (gis-portal.nesco.gov.bd) displaying MV/LV feeder layers, service drops, GIS layer controls, and selected asset attribute inspection."
+        },
+        {
+          "url": "/assets/aistudio/nesco_network_layer_map.png",
+          "caption": "Figure 2: Distribution network-layer spatial trace showing substation, 11 kV line, distribution transformer (TR), 0.4 kV LV line, pole, service drop, and consumer/meter location."
         }
       ],
       "videoEmbedUrl": "",
       "githubUrl": "",
-      "paperUrl": "",
+      "paperUrl": "/assets/aistudio/NESCO_GIS_Portfolio_Case_Study__1__0508e8ee.pdf",
       "liveDemoSimulationId": "none",
-      "executiveSummary": "Contributed to developing a utility-scale electrical distribution digital twin encompassing ~2 million customer meters, ~20,000 km of lines, and ~13,000 distribution transformers. Independently designed and deployed a production-grade Web GIS visualization platform and an offline-capable Flutter/Dart Mobile field-surveying system backed by Python (Django REST Framework) and PostgreSQL/PostGIS to map complete source-to-meter power connectivity and optimize network operations via load-flow and short-circuit simulations.",
-      "problemStatement": "Managing a regional distribution utility serving ~2 million consumers suffers from incomplete topological records between 33/11 kV substations, 11/0.4 kV distribution transformers, and end-user meters. Without an accurate, spatially synchronized digital twin, engineers cannot reliably compute feeder voltage drops, locate technical losses, evaluate short-circuit fault currents, or plan phase-balancing and transformer upgrades.",
-      "methodologyArchitecture": "1. Spatial Graph Database & REST Backend: Architected a relational-spatial database in PostgreSQL/PostGIS with a Django REST Framework API modeling hierarchical source-to-meter connectivity (Substation → 11 kV Feeder → Distribution Transformer → Pole → Consumer Meter).\n2. Offline Field Sensing & Mobile Synchronization: Independently built a cross-platform Flutter/Dart mobile surveying application enabling field engineers to capture GPS coordinates, meter telemetry, and pole-to-pole connectivity offline with conflict-free spatial synchronization.\n3. Computational Load-Flow & Reliability Simulation: Integrated network asset data into computational engineering solvers (WindMil / Milsoft) to execute steady-state load-flow simulations, short-circuit current evaluations, and transformer reliability analyses.",
-      "experimentalValidation": "Deployed in production across the Northern Electricity Supply PLC distribution network (~20,000 km of lines and ~13,000 transformers). Enabled complete source-to-meter tracing for ~2 million customer meters, supporting data-driven feeder reconfiguration, voltage profile regulation, and capital asset planning.",
+      "executiveSummary": "Independently designed, developed, and deployed the production NESCO-GIS Operations Platform alongside Northern Electricity Supply PLC's utility-scale electrical distribution digital twin (~2 million customer meters, ~20,000 km of lines, ~13,000 transformers). Brings offline-capable Flutter/Dart field new-connection surveys, electrical asset relationships, and a browser-based WebGIS portal (gis-portal.nesco.gov.bd) into one shared Python/Django REST API and PostgreSQL/PostGIS production environment.",
+      "problemStatement": "Managing a regional power distribution utility serving ~2 million consumers suffers from fragmented field-to-office records linking substations, 11 kV feeders, distribution transformers, poles, and end-user meters. Without offline-capable GPS meter capture, nearest-pole selection, and duplicate-survey prevention synchronized against a shared spatial database, field staff cannot reliably trace consumer/meter locations or associate new connections with their serving network assets.",
+      "methodologyArchitecture": "1. Shared Django REST API & Production PostGIS Database: Architected a centralized Python / Django REST API connected to a production PostgreSQL / PostGIS database unifying substations, feeders, distribution lines, poles, transformers, consumers/meters, and GPS locations.\n2. Offline-Capable Flutter / Dart Field Application: Built the complete field survey workflow—S&DD/division surveyor registration and approval, offline data sync, GPS meter-location capture, nearest serving-pole selection, adaptive consumer search, and duplicate-survey prevention.\n3. Browser-Based WebGIS Operations Portal: Delivered a lightweight HTML, CSS, and JavaScript WebGIS portal (gis-portal.nesco.gov.bd) on the same REST API to visualize 11 kV and 0.4 kV network layers, filter by S&DD/substation/feeder, inspect asset attributes, and open Google Maps navigation to consumer locations.",
+      "experimentalValidation": "Deployed in a live utility operating environment at Northern Electricity Supply PLC (NESCO) and integrated with the shared production PostgreSQL / PostGIS database. Supports new-connection survey capture, serving-network association, consumer/meter location traceability, and geographic lookup for field staff across the distribution network (~2M meters, ~20,000 km lines, ~13,000 transformers). Represents the verified implemented application stack without unverified SCADA or AMI claims.",
       "equations": [],
       "systemArchitecture": {
-        "title": "End-to-End Field Sensing, PostGIS Digital Twin & Load-Flow Optimization Architecture",
+        "title": "NESCO-GIS Production Operational Data Flow (Flutter Mobile · Django REST API · PostGIS · WebGIS)",
         "nodes": [
           {
             "id": "n-flutter",
             "label": "Flutter Mobile Field App",
-            "sublabel": "Offline GPS & Meter Surveying",
-            "mathLatex": "(\\phi_i, \\lambda_i, \\text{ID}_{\\text{tx}}, \\text{ID}_{\\text{meter}})"
+            "sublabel": "Offline GPS & Pole-Selection Survey"
           },
           {
             "id": "n-django",
-            "label": "Django REST + PostGIS",
-            "sublabel": "Spatial Topology Engine",
-            "mathLatex": "\\mathcal{G}_{\\text{twin}} = (\\mathcal{V}, \\mathcal{E})"
+            "label": "Python · Django REST API",
+            "sublabel": "Shared Application Services"
           },
           {
-            "id": "n-windmil",
-            "label": "Load-Flow & Fault Solver",
-            "sublabel": "WindMil (Milsoft) Simulation",
-            "mathLatex": "V_i, \\; I_{\\text{sc}}, \\; P_{\\text{loss}}"
+            "id": "n-postgis",
+            "label": "PostgreSQL / PostGIS DB",
+            "sublabel": "Central Spatial Asset Records"
           },
           {
             "id": "n-webgis",
-            "label": "Web GIS Asset Visualizer",
-            "sublabel": "Operational Decision Support",
-            "mathLatex": "\\min \\sum_{(i,j)\\in\\mathcal{E}} r_{ij}|I_{ij}|^2"
+            "label": "WebGIS Operations Portal",
+            "sublabel": "MV/LV Layers & Consumer Lookup"
           }
         ],
-        "feedbackLoopDescription": "Field survey updates synchronize via Django REST API into PostGIS, continuously updating load-flow models and Web GIS operational dashboards."
+        "feedbackLoopDescription": "Field survey records synchronize through the shared Django REST API into PostgreSQL/PostGIS and immediately become searchable and inspectable across MV/LV layers in the WebGIS interface."
       },
       "simulationMetrics": {
         "chartTitle": "11 kV Feeder Voltage Profile V(d) [p.u.] Across 20 km Distribution Corridor",
@@ -606,43 +606,50 @@ export const DEFAULT_PORTFOLIO_DATA: PortfolioDatabase = {
         ],
         "keyFindings": [
           {
-            "label": "Customer Meters Mapped",
+            "label": "Deployment Status",
+            "value": "Live",
+            "unit": "Production",
+            "comparison": "NESCO Utility Environment"
+          },
+          {
+            "label": "Customer Meters & Scale",
             "value": "~2.0M",
             "unit": "meters",
-            "comparison": "Source-to-Meter Connectivity"
+            "comparison": "~20k km Lines · ~13k TRs"
           },
           {
-            "label": "Distribution Network Length",
-            "value": "~20,000",
-            "unit": "km",
-            "comparison": "33kV / 11kV / 0.4kV Lines"
+            "label": "Backend & Spatial DB",
+            "value": "Django REST",
+            "unit": "PostGIS",
+            "comparison": "Shared Mobile & WebGIS API"
           },
           {
-            "label": "Distribution Transformers",
-            "value": "~13,000",
-            "unit": "units",
-            "comparison": "Asset Reliability Tracked"
-          },
-          {
-            "label": "Full-Stack Architecture",
-            "value": "Django Rest Framework",
-            "unit": "PostgreSQL + PostGIS",
-            "comparison": "python based Backend with spatial database"
+            "label": "Field & Web Clients",
+            "value": "Flutter",
+            "unit": "+ WebGIS",
+            "comparison": "Offline Survey & Layer Viewer"
           }
         ]
       },
       "hardwareAndSoftwareStack": [
-        "Python (Django REST Framework)",
+        "Python (Django REST API)",
         "PostgreSQL / PostGIS",
-        "Flutter / Dart (Offline Sync)",
-        "WindMil (Milsoft)",
-        "AutoCAD / GIS Spatial Modeling",
-        "SCADA / ADMS"
+        "Flutter / Dart (Offline Field App)",
+        "HTML / CSS / JavaScript WebGIS",
+        "WindMil (Milsoft) & GIS Modeling"
       ],
-      "documents": [],
+      "documents": [
+        {
+          "title": "NESCO-GIS Production GIS Operations Platform — 4-Page Portfolio Case Study PDF",
+          "url": "/assets/aistudio/NESCO_GIS_Portfolio_Case_Study__1__0508e8ee.pdf",
+          "type": "Case Study PDF"
+        }
+      ],
       "moduleVisibility": {
         "showPerformanceGraph": false,
         "showEquations": false,
+        "showInteractiveModule": true,
+        "interactiveModuleType": "nesco-gis-case-study",
         "showReportDiagnosticsOrTables": false,
         "showReportCharts": false,
         "showReportSimulator": false
@@ -968,7 +975,7 @@ export const DEFAULT_PORTFOLIO_DATA: PortfolioDatabase = {
     }
   ],
   "cv": {
-    "lastUpdated": "2026-12-04",
+    "lastUpdated": "2026-12-25",
     "fileName": "CV_SK_HUMAIN_AHMED.pdf",
     "uploadedPdfDataUrl": "",
     "externalPdfUrl": "/assets/uploads/1795755632601_CV_SK_HUMAIN_AHMED.pdf",
@@ -995,5 +1002,5 @@ export const DEFAULT_PORTFOLIO_DATA: PortfolioDatabase = {
       }
     ]
   },
-  "lastUpdatedTs": 1796365635936
+  "lastUpdatedTs": 1798182305602
 };
